@@ -1,0 +1,45 @@
+<resources>
+    <string name="app_name">WhisperKey</string>
+    <string name="ime_label">WhisperKey Voice</string>
+    <string name="ime_subtype_en_us">English (US) · Offline Voice</string>
+    <string name="ime_subtype_multilingual">Multilingual · Voice</string>
+
+    <!-- Navigation -->
+    <string name="nav_flow">Flow</string>
+    <string name="nav_snippets">Snippets</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_hero_waveform">Abstract acoustic soundwave background</string>
+    <string name="cd_dictate_button">Toggle voice dictation</string>
+    <string name="cd_copy_text">Copy text to clipboard</string>
+    <string name="cd_share_text">Share dictated text</string>
+    <string name="cd_clear_text">Clear text</string>
+    <string name="cd_delete_item">Delete item</string>
+    <string name="cd_add_snippet">Add custom snippet or vocabulary rule</string>
+    <string name="cd_switch_keyboard">Switch input method</string>
+    <string name="cd_toggle_qwerty">Toggle compact keyboard</string>
+    <string name="cd_backspace">Delete character</string>
+    <string name="cd_enter_action">Submit or insert newline</string>
+    <string name="cd_shift">Toggle shift</string>
+    <string name="cd_space">Insert space</string>
+    <string name="cd_close_ime">Dismiss keyboard</string>
+    <string name="cd_edit_snippet">Edit rule</string>
+    <string name="cd_toggle_rule">Enable or disable rule</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_clear_search">Clear search query</string>
+
+    <!-- Common -->
+    <string name="action_grant_mic">Allow Microphone</string>
+    <string name="action_enable_ime">Enable in Settings</string>
+    <string name="action_select_ime">Select Keyboard</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_share">Share</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_add">Add Rule</string>
+    <string name="action_download_pack">Download Offline Pack</string>
+</resources>

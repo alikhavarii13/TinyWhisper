@@ -1,0 +1,403 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.core.asr.AsrCapabilities
+import com.example.core.asr.AsrConfig
+import com.example.core.asr.AsrState
+import com.example.core.asr.EngineProfile
+import com.example.core.asr.OnDeviceSpeechAsrEngine
+import com.example.core.asr.PostProcessOptions
+import com.example.core.asr.ProcessedOutput
+import com.example.core.asr.TextPostProcessor
+import com.example.core.data.RuleCategory
+import com.example.core.data.SnippetRuleEntity
+import com.example.core.data.ThemeMode
+import com.example.core.data.TranscriptEntity
+import com.example.core.data.UserPreferences
+import com.example.core.data.WhisperKeyRepository
+import com.example.core.system.ImeSetupStatus
+import com.example.core.system.ImeStatusChecker
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class HistorySummary(
+    val totalSessions: Int = 0,
+    val totalWords: Int = 0,
+    val avgFirstTokenMs: Long? = null
+)
+
+data class PlaygroundState(
+    val text: String = "",
+    val lastPartial: String = "",
+    val lastLatencyMs: Long? = null,
+    val lastDurationMs: Long? = null,
+    val lastAppliedRules: Int = 0,
+    val statusNotice: String? = null
+)
+
+class MainViewModel(
+    application: Application,
+    private val repository: WhisperKeyRepository
+) : AndroidViewModel(application) {
+
+    private val asrEngine = OnDeviceSpeechAsrEngine(application)
+
+    val asrState: StateFlow<AsrState> = asrEngine.state
+    val capabilities: StateFlow<AsrCapabilities> = asrEngine.capabilities
+
+    val preferences: StateFlow<UserPreferences> = repository.preferences
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = UserPreferences()
+        )
+
+    val rules: StateFlow<List<SnippetRuleEntity>> = repository.rules
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val transcripts: StateFlow<List<TranscriptEntity>> = repository.transcripts
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val historySummary: StateFlow<HistorySummary> = transcripts.combine(
+        MutableStateFlow(Unit)
+    ) { list, _ ->
+        val tokenTimes = list.mapNotNull { it.firstTokenMs }.filter { it > 0L }
+        HistorySummary(
+            totalSessions = list.size,
+            totalWords = list.sumOf { it.wordCount },
+            avgFirstTokenMs = if (tokenTimes.isNotEmpty()) tokenTimes.average().toLong() else null
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = HistorySummary()
+    )
+
+    private val _imeStatus = MutableStateFlow(ImeStatusChecker.check(application))
+    val imeStatus: StateFlow<ImeSetupStatus> = _imeStatus.asStateFlow()
+
+    private val _playground = MutableStateFlow(PlaygroundState())
+    val playground: StateFlow<PlaygroundState> = _playground.asStateFlow()
+
+    private val _offlineDownloadMessage = MutableStateFlow<String?>(null)
+    val offlineDownloadMessage: StateFlow<String?> = _offlineDownloadMessage.asStateFlow()
+
+    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val toastEvents = _toastEvents.asSharedFlow()
+
+    private var lastHandledResultTimestamp = 0L
+
+    init {
+        viewModelScope.launch {
+            asrEngine.state.collectLatest { state ->
+                handleAsrStateUpdate(state)
+            }
+        }
+        viewModelScope.launch {
+            preferences.collectLatest { prefs ->
+                asrEngine.refreshCapabilities(prefs.selectedLanguageTag)
+            }
+        }
+    }
+
+    fun refreshSystemStatus() {
+        val status = ImeStatusChecker.check(getApplication())
+        _imeStatus.value = status
+        asrEngine.refreshCapabilities(preferences.value.selectedLanguageTag)
+    }
+
+    fun updatePlaygroundText(newText: String) {
+        _playground.value = _playground.value.copy(text = newText)
+    }
+
+    fun clearPlayground() {
+        _playground.value = PlaygroundState()
+    }
+
+    fun insertSnippetIntoPlayground(replacement: String) {
+        val current = _playground.value.text
+        val needsSpace = current.isNotEmpty() && !current.last().isWhitespace()
+        val updated = if (needsSpace) "$current $replacement" else current + replacement
+        _playground.value = _playground.value.copy(text = updated)
+    }
+
+    fun toggleDictation() {
+        when (asrState.value) {
+            is AsrState.Listening, is AsrState.Initializing -> asrEngine.stopListening()
+            else -> startDictation()
+        }
+    }
+
+    fun startDictation() {
+        refreshSystemStatus()
+        if (!_imeStatus.value.hasMicPermission) {
+            _toastEvents.tryEmit("Allow microphone access to start offline dictation")
+            return
+        }
+        val prefs = preferences.value
+        val config = AsrConfig(
+            languageTag = prefs.selectedLanguageTag,
+            profile = EngineProfile.fromId(prefs.preferredProfileId),
+            preferOffline = true,
+            enablePartialResults = true
+        )
+        asrEngine.startListening(config)
+    }
+
+    fun stopDictation() {
+        asrEngine.stopListening()
+    }
+
+    fun cancelDictation() {
+        asrEngine.cancel()
+        _playground.value = _playground.value.copy(lastPartial = "")
+    }
+
+    private fun handleAsrStateUpdate(state: AsrState) {
+        val prefs = preferences.value
+        val options = PostProcessOptions(
+            autoCapitalize = prefs.autoCapitalize,
+            removeFillerWords = prefs.removeFillerWords,
+            spokenPunctuation = prefs.spokenPunctuation,
+            autoSpaceBetweenDictations = prefs.autoSpaceBetweenDictations
+        )
+        val enabledRules = rules.value.filter { it.isEnabled }
+
+        when (state) {
+            is AsrState.Listening -> {
+                val processedPartial = if (state.partialText.isNotBlank()) {
+                    when (val out = TextPostProcessor.process(state.partialText, options, enabledRules, isFinal = false)) {
+                        is ProcessedOutput.Text -> out.value
+                        else -> state.partialText
+                    }
+                } else {
+                    ""
+                }
+                _playground.value = _playground.value.copy(
+                    lastPartial = processedPartial,
+                    lastLatencyMs = state.firstPartialMs ?: _playground.value.lastLatencyMs,
+                    statusNotice = null
+                )
+            }
+
+            is AsrState.FinalResult -> {
+                if (state.timestampMs == lastHandledResultTimestamp) return
+                lastHandledResultTimestamp = state.timestampMs
+
+                val processed = TextPostProcessor.process(
+                    rawText = state.rawText,
+                    options = options,
+                    rules = enabledRules,
+                    isFinal = true
+                )
+
+                when (processed) {
+                    is ProcessedOutput.Text -> {
+                        val current = _playground.value.text
+                        val combined = if (processed.value.isEmpty()) {
+                            current
+                        } else if (current.isEmpty()) {
+                            processed.value
+                        } else if (prefs.autoSpaceBetweenDictations &&
+                            !current.last().isWhitespace() &&
+                            processed.value.first().isLetterOrDigit()
+                        ) {
+                            "$current ${processed.value}"
+                        } else {
+                            current + processed.value
+                        }
+
+                        _playground.value = PlaygroundState(
+                            text = combined,
+                            lastPartial = "",
+                            lastLatencyMs = state.firstPartialMs,
+                            lastDurationMs = state.durationMs,
+                            lastAppliedRules = processed.appliedRuleCount,
+                            statusNotice = if (processed.appliedRuleCount > 0) {
+                                "Applied ${processed.appliedRuleCount} custom rule${if (processed.appliedRuleCount == 1) "" else "s"}"
+                            } else {
+                                null
+                            }
+                        )
+
+                        if (processed.value.isNotEmpty() && prefs.saveTranscriptHistory) {
+                            viewModelScope.launch {
+                                repository.saveTranscript(
+                                    TranscriptEntity(
+                                        rawText = state.rawText,
+                                        processedText = processed.value,
+                                        durationMs = state.durationMs,
+                                        firstTokenMs = state.firstPartialMs,
+                                        engineMode = state.mode.label,
+                                        languageTag = prefs.selectedLanguageTag,
+                                        wordCount = TextPostProcessor.countWords(processed.value),
+                                        source = "APP"
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    ProcessedOutput.DeleteLastWord -> {
+                        val trimmed = _playground.value.text.trimEnd()
+                        val idx = trimmed.lastIndexOf(' ')
+                        val updated = if (idx >= 0) trimmed.substring(0, idx) else ""
+                        _playground.value = _playground.value.copy(
+                            text = updated,
+                            lastPartial = "",
+                            statusNotice = "Deleted last word"
+                        )
+                    }
+
+                    ProcessedOutput.ClearField -> {
+                        _playground.value = PlaygroundState(statusNotice = "Cleared text")
+                    }
+                }
+            }
+
+            is AsrState.Error -> {
+                _playground.value = _playground.value.copy(
+                    lastPartial = "",
+                    statusNotice = state.message
+                )
+            }
+
+            else -> Unit
+        }
+    }
+
+    // Snippet & Dictionary CRUD
+    fun addRule(trigger: String, replacement: String, category: RuleCategory) {
+        if (trigger.isBlank() || replacement.isBlank()) return
+        viewModelScope.launch {
+            repository.addRule(trigger.trim(), replacement.trim(), category)
+            _toastEvents.tryEmit("Saved \"${trigger.trim()}\" rule")
+        }
+    }
+
+    fun updateRule(rule: SnippetRuleEntity, trigger: String, replacement: String, category: RuleCategory) {
+        if (trigger.isBlank() || replacement.isBlank()) return
+        viewModelScope.launch {
+            repository.updateRule(
+                rule.copy(
+                    spokenTrigger = trigger.trim(),
+                    replacement = replacement.trim(),
+                    category = category
+                )
+            )
+            _toastEvents.tryEmit("Updated rule")
+        }
+    }
+
+    fun toggleRule(rule: SnippetRuleEntity) {
+        viewModelScope.launch {
+            repository.toggleRule(rule)
+        }
+    }
+
+    fun deleteRule(id: Long) {
+        viewModelScope.launch {
+            repository.deleteRule(id)
+            _toastEvents.tryEmit("Rule deleted")
+        }
+    }
+
+    // History CRUD
+    fun deleteTranscript(id: Long) {
+        viewModelScope.launch {
+            repository.deleteTranscript(id)
+        }
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch {
+            repository.clearAllTranscripts()
+            _toastEvents.tryEmit("Offline history cleared")
+        }
+    }
+
+    // Preferences updates
+    fun setAutoCapitalize(enabled: Boolean) = viewModelScope.launch {
+        repository.preferencesRepository.setAutoCapitalize(enabled)
+    }
+
+    fun setRemoveFillerWords(enabled: Boolean) = viewModelScope.launch {
+        repository.preferencesRepository.setRemoveFillerWords(enabled)
+    }
+
+    fun setSpokenPunctuation(enabled: Boolean) = viewModelScope.launch {
+        repository.preferencesRepository.setSpokenPunctuation(enabled)
+    }
+
+    fun setSaveHistory(enabled: Boolean) = viewModelScope.launch {
+        repository.preferencesRepository.setSaveTranscriptHistory(enabled)
+    }
+
+    fun setHapticFeedback(enabled: Boolean) = viewModelScope.launch {
+        repository.preferencesRepository.setHapticFeedback(enabled)
+    }
+
+    fun setAutoSpace(enabled: Boolean) = viewModelScope.launch {
+        repository.preferencesRepository.setAutoSpace(enabled)
+    }
+
+    fun setHoldToTalk(enabled: Boolean) = viewModelScope.launch {
+        repository.preferencesRepository.setHoldToTalkMode(enabled)
+    }
+
+    fun setLanguage(tag: String) = viewModelScope.launch {
+        repository.preferencesRepository.setLanguageTag(tag)
+        asrEngine.refreshCapabilities(tag)
+    }
+
+    fun setProfile(profile: EngineProfile) = viewModelScope.launch {
+        repository.preferencesRepository.setProfileId(profile.id)
+    }
+
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch {
+        repository.preferencesRepository.setThemeMode(mode)
+    }
+
+    fun triggerOfflineDownload() {
+        val tag = preferences.value.selectedLanguageTag
+        _offlineDownloadMessage.value = "Requesting offline speech model for $tag..."
+        asrEngine.triggerOfflineModelDownload(tag) { status ->
+            _offlineDownloadMessage.value = status
+        }
+    }
+
+    override fun onCleared() {
+        asrEngine.release()
+        super.onCleared()
+    }
+
+    class Factory(
+        private val application: Application,
+        private val repository: WhisperKeyRepository
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return MainViewModel(application, repository) as T
+        }
+    }
+}

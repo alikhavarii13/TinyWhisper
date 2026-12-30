@@ -1,0 +1,6 @@
+{
+  "name": "WhisperKey",
+  "description": "Low-latency offline voice dictation keyboard (IME) with real-time streaming ASR, custom snippets, and local transcript history for every Android text field.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
