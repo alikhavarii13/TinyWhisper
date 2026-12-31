@@ -16,16 +16,21 @@ import com.example.core.asr.PostProcessOptions
 import com.example.core.asr.ProcessedOutput
 import com.example.core.asr.TextPostProcessor
 import com.example.core.asr.tinyasr.LocalTinyAsrModel
+import com.example.core.asr.tinyasr.PackDownloadState
 import com.example.core.asr.tinyasr.TinyAsrDiagnostics
 import com.example.core.asr.tinyasr.TinyAsrModelManager
+import com.example.core.asr.tinyasr.TinyAsrPackInfo
 import com.example.core.data.RuleCategory
 import com.example.core.data.SnippetRuleEntity
 import com.example.core.data.ThemeMode
 import com.example.core.data.TranscriptEntity
 import com.example.core.data.UserPreferences
 import com.example.core.data.WhisperKeyRepository
+import com.example.core.system.FloatingBubbleStatus
 import com.example.core.system.ImeSetupStatus
 import com.example.core.system.ImeStatusChecker
+import com.example.core.system.OverlayStatusChecker
+import com.example.overlay.FloatingBubbleService
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -65,6 +70,7 @@ class MainViewModel(
     val capabilities: StateFlow<AsrCapabilities> = asrEngine.capabilities
     val tinyAsrDiagnostics: StateFlow<TinyAsrDiagnostics> = asrEngine.tinyAsrDiagnostics
     val tinyAsrModels: StateFlow<List<LocalTinyAsrModel>> = tinyAsrModelManager.models
+    val tinyAsrDownloadStates: StateFlow<Map<String, PackDownloadState>> = tinyAsrModelManager.downloadStates
 
     private val _modelImportInProgress = MutableStateFlow(false)
     val modelImportInProgress: StateFlow<Boolean> = _modelImportInProgress.asStateFlow()
@@ -108,6 +114,11 @@ class MainViewModel(
     private val _imeStatus = MutableStateFlow(ImeStatusChecker.check(application))
     val imeStatus: StateFlow<ImeSetupStatus> = _imeStatus.asStateFlow()
 
+    private val _floatingBubbleStatus = MutableStateFlow(
+        OverlayStatusChecker.check(application, FloatingBubbleService.isRunning.value)
+    )
+    val floatingBubbleStatus: StateFlow<FloatingBubbleStatus> = _floatingBubbleStatus.asStateFlow()
+
     private val _playground = MutableStateFlow(PlaygroundState())
     val playground: StateFlow<PlaygroundState> = _playground.asStateFlow()
 
@@ -118,11 +129,19 @@ class MainViewModel(
     val toastEvents = _toastEvents.asSharedFlow()
 
     private var lastHandledResultTimestamp = 0L
+    private var playgroundOwnsSession = false
 
     init {
         viewModelScope.launch {
+            FloatingBubbleService.isRunning.collectLatest { running ->
+                _floatingBubbleStatus.value = OverlayStatusChecker.check(getApplication(), running)
+            }
+        }
+        viewModelScope.launch {
             asrEngine.state.collectLatest { state ->
-                handleAsrStateUpdate(state)
+                if (playgroundOwnsSession) {
+                    handleAsrStateUpdate(state)
+                }
             }
         }
         viewModelScope.launch {
@@ -139,7 +158,39 @@ class MainViewModel(
     fun refreshSystemStatus() {
         val status = ImeStatusChecker.check(getApplication())
         _imeStatus.value = status
+        _floatingBubbleStatus.value = OverlayStatusChecker.check(
+            getApplication(),
+            FloatingBubbleService.isRunning.value
+        )
         asrEngine.refreshCapabilities(preferences.value.selectedLanguageTag)
+    }
+
+    fun toggleFloatingBubble() {
+        val app = getApplication<Application>()
+        val status = OverlayStatusChecker.check(app, FloatingBubbleService.isRunning.value)
+        _floatingBubbleStatus.value = status
+        if (status.isServiceRunning) {
+            FloatingBubbleService.stop(app)
+            _toastEvents.tryEmit("Floating voice icon hidden")
+            return
+        }
+        if (!status.hasMicPermission) {
+            _toastEvents.tryEmit("Allow microphone access first")
+            return
+        }
+        if (!status.hasOverlayPermission) {
+            _toastEvents.tryEmit("Allow \"Display over other apps\" to show the floating icon")
+            OverlayStatusChecker.openOverlayPermissionSettings(app)
+            return
+        }
+        FloatingBubbleService.start(app)
+        _toastEvents.tryEmit(
+            if (status.isAccessibilityEnabled) {
+                "Floating mic active — tap it in any app!"
+            } else {
+                "Floating mic active (copies text; enable Auto-Insert to paste directly)"
+            }
+        )
     }
 
     fun updatePlaygroundText(newText: String) {
@@ -170,6 +221,7 @@ class MainViewModel(
             _toastEvents.tryEmit("Allow microphone access to start offline dictation")
             return
         }
+        playgroundOwnsSession = true
         val prefs = preferences.value
         val config = AsrConfig(
             languageTag = prefs.selectedLanguageTag,
@@ -185,6 +237,7 @@ class MainViewModel(
     }
 
     fun cancelDictation() {
+        playgroundOwnsSession = false
         asrEngine.cancel()
         _playground.value = _playground.value.copy(lastPartial = "")
     }
@@ -219,6 +272,7 @@ class MainViewModel(
             is AsrState.FinalResult -> {
                 if (state.timestampMs == lastHandledResultTimestamp) return
                 lastHandledResultTimestamp = state.timestampMs
+                playgroundOwnsSession = false
 
                 val processed = TextPostProcessor.process(
                     rawText = state.rawText,
@@ -292,6 +346,7 @@ class MainViewModel(
             }
 
             is AsrState.Error -> {
+                playgroundOwnsSession = false
                 _playground.value = _playground.value.copy(
                     lastPartial = "",
                     statusNotice = state.message
@@ -431,6 +486,34 @@ class MainViewModel(
         }
         asrEngine.refreshCapabilities(preferences.value.selectedLanguageTag)
         _toastEvents.tryEmit("Removed $fileName")
+    }
+
+    fun downloadTinyAsrPack(pack: TinyAsrPackInfo) {
+        if (tinyAsrModelManager.downloadStates.value[pack.id] is PackDownloadState.InProgress) return
+        viewModelScope.launch {
+            _toastEvents.tryEmit("Downloading ${pack.title} (${pack.approxSize})…")
+            val result = tinyAsrModelManager.downloadPack(pack)
+            result.onSuccess { model ->
+                repository.preferencesRepository.setSelectedTinyAsrModel(model.fileName)
+                asrEngine.configure(
+                    backend = EngineBackend.fromId(preferences.value.engineBackendId),
+                    tinyModelFileName = model.fileName,
+                    languageTag = preferences.value.selectedLanguageTag
+                )
+                _toastEvents.tryEmit("Downloaded & activated ${pack.title}")
+            }.onFailure { err ->
+                _toastEvents.tryEmit(err.message ?: "Failed to download ${pack.title}")
+            }
+        }
+    }
+
+    fun cancelTinyAsrDownload(packId: String) {
+        tinyAsrModelManager.cancelDownload(packId)
+        _toastEvents.tryEmit("Download canceled")
+    }
+
+    fun dismissTinyAsrDownloadError(packId: String) {
+        tinyAsrModelManager.dismissDownloadError(packId)
     }
 
     fun triggerOfflineDownload() {

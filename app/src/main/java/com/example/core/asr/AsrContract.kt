@@ -73,16 +73,29 @@ object SupportedLanguages {
         LanguageOption("en-US", "English (Built-in)", "EN"),
         LanguageOption("ru-RU", "Russian (Built-in)", "RU"),
         LanguageOption("uk-UA", "Ukrainian (Built-in)", "UK"),
+        LanguageOption("fa-IR", "Persian (Farsi)", "FA"),
+        LanguageOption("ar", "Arabic", "AR"),
         LanguageOption("es-ES", "Spanish", "ES"),
         LanguageOption("fr-FR", "French", "FR"),
         LanguageOption("de-DE", "German", "DE"),
         LanguageOption("it-IT", "Italian", "IT"),
         LanguageOption("pt-BR", "Portuguese (BR)", "PT"),
-        LanguageOption("ar", "Arabic", "AR"),
+        LanguageOption("tr-TR", "Turkish", "TR"),
+        LanguageOption("ku-Kurmanji", "Kurdish (Kurmanji)", "KU"),
+        LanguageOption("ku-Sorani", "Kurdish (Sorani)", "KU"),
         LanguageOption("hi-IN", "Hindi", "HI"),
+        LanguageOption("ur-PK", "Urdu", "UR"),
         LanguageOption("ja-JP", "Japanese", "JA"),
         LanguageOption("ko-KR", "Korean", "KO"),
-        LanguageOption("zh-CN", "Chinese (Mandarin)", "ZH")
+        LanguageOption("zh-CN", "Chinese (Mandarin)", "ZH"),
+        LanguageOption("yue-HK", "Cantonese", "YUE"),
+        LanguageOption("pl-PL", "Polish", "PL"),
+        LanguageOption("nl-NL", "Dutch", "NL"),
+        LanguageOption("vi-VN", "Vietnamese", "VI"),
+        LanguageOption("id-ID", "Indonesian", "ID"),
+        LanguageOption("he-IL", "Hebrew", "HE"),
+        LanguageOption("el-GR", "Greek", "EL"),
+        LanguageOption("th-TH", "Thai", "TH")
     )
 
     fun byTag(tag: String): LanguageOption = all.firstOrNull { it.tag == tag } ?: all.first()

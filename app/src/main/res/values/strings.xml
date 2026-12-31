@@ -29,6 +29,8 @@
     <string name="cd_toggle_rule">Enable or disable rule</string>
     <string name="cd_search">Search</string>
     <string name="cd_clear_search">Clear search query</string>
+    <string name="cd_download_pack">Download language pack</string>
+    <string name="cd_cancel_download">Cancel download</string>
 
     <!-- Common -->
     <string name="action_grant_mic">Allow Microphone</string>
@@ -42,4 +44,12 @@
     <string name="action_delete">Delete</string>
     <string name="action_add">Add Rule</string>
     <string name="action_download_pack">Download Offline Pack</string>
+
+    <!-- Floating bubble & optional auto-paste -->
+    <string name="notification_channel_bubble">Floating Voice Icon</string>
+    <string name="notification_channel_bubble_desc">Keeps WhisperKey’s floating mic icon active over other apps.</string>
+    <string name="accessibility_service_label">WhisperKey Auto-Insert</string>
+    <string name="accessibility_service_description">Lets WhisperKey’s floating mic icon insert your offline dictated text directly into the currently focused text field without replacing your keyboard. Never reads passwords or logs content.</string>
+    <string name="action_allow_overlay">Allow Overlay</string>
+    <string name="action_enable_autopaste">Enable</string>
 </resources>

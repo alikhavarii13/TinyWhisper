@@ -2,10 +2,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Strictly minimal permissions: microphone for local ASR & haptics for tactile feedback.
-         No INTERNET permission is requested so WhisperKey itself never transmits audio off-device. -->
+    <!-- Microphone for local ASR, haptics for tactile feedback, and INTERNET strictly for
+         user-initiated TinyASR .tzf.gz language pack downloads from Hugging Face.
+         Speech recognition itself always runs 100% locally offline. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Android 11+ package visibility for discovering on-device SpeechRecognizer services -->
     <queries>
@@ -37,7 +44,31 @@
             </intent-filter>
         </activity>
 
-        <!-- System-wide Input Method Editor for voice dictation inside every Android text field -->
+        <!-- Wispr Flow-style floating voice dictation icon (keeps your existing keyboard) -->
+        <service
+            android:name=".overlay.FloatingBubbleService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|microphone">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled floating microphone icon for offline voice dictation over any app" />
+        </service>
+
+        <!-- Optional accessibility service to auto-insert dictated text into any focused text field -->
+        <service
+            android:name=".overlay.WhisperAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Optional system-wide Input Method Editor (for users who also want a full voice keyboard) -->
         <service
             android:name=".ime.WhisperInputMethodService"
             android:exported="true"

@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,6 +81,7 @@ fun WhisperKeyRoot(
     val scope = rememberCoroutineScope()
 
     val imeStatus by viewModel.imeStatus.collectAsStateWithLifecycle()
+    val floatingBubbleStatus by viewModel.floatingBubbleStatus.collectAsStateWithLifecycle()
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     val asrState by viewModel.asrState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -90,6 +92,7 @@ fun WhisperKeyRoot(
     val offlineDownloadMessage by viewModel.offlineDownloadMessage.collectAsStateWithLifecycle()
     val tinyAsrDiagnostics by viewModel.tinyAsrDiagnostics.collectAsStateWithLifecycle()
     val tinyAsrModels by viewModel.tinyAsrModels.collectAsStateWithLifecycle()
+    val tinyAsrDownloadStates by viewModel.tinyAsrDownloadStates.collectAsStateWithLifecycle()
     val modelImportInProgress by viewModel.modelImportInProgress.collectAsStateWithLifecycle()
 
     val enabledRules = remember(rules) { rules.filter { it.isEnabled } }
@@ -104,6 +107,12 @@ fun WhisperKeyRoot(
                 else "Microphone permission denied — enable it to dictate"
             )
         }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.toggleFloatingBubble()
     }
 
     // Request mic automatically if launched from the IME permission banner
@@ -211,6 +220,7 @@ fun WhisperKeyRoot(
                     when (tab) {
                         AppTab.FLOW -> FlowScreen(
                             imeStatus = imeStatus,
+                            floatingBubbleStatus = floatingBubbleStatus,
                             capabilities = capabilities,
                             asrState = asrState,
                             preferences = preferences,
@@ -218,6 +228,16 @@ fun WhisperKeyRoot(
                             enabledRules = enabledRules,
                             onRequestMicPermission = {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onToggleFloatingBubble = {
+                                if (!floatingBubbleStatus.isServiceRunning &&
+                                    floatingBubbleStatus.canShowBubble &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    viewModel.toggleFloatingBubble()
+                                }
                             },
                             onToggleDictation = viewModel::toggleDictation,
                             onTextChange = viewModel::updatePlaygroundText,
@@ -248,10 +268,14 @@ fun WhisperKeyRoot(
                             tinyAsrDiagnostics = tinyAsrDiagnostics,
                             tinyAsrModels = tinyAsrModels,
                             tinyAsrReferencePacks = viewModel.tinyAsrModelManager.referencePacks,
+                            tinyAsrDownloadStates = tinyAsrDownloadStates,
                             isImportingModel = modelImportInProgress,
                             offlineDownloadMessage = offlineDownloadMessage,
                             onSelectBackend = viewModel::setEngineBackend,
                             onImportTinyAsrModel = viewModel::importTinyAsrModel,
+                            onDownloadTinyAsrPack = viewModel::downloadTinyAsrPack,
+                            onCancelTinyAsrDownload = viewModel::cancelTinyAsrDownload,
+                            onDismissTinyAsrDownloadError = viewModel::dismissTinyAsrDownloadError,
                             onSelectTinyAsrModel = viewModel::selectTinyAsrModel,
                             onDeleteTinyAsrModel = viewModel::deleteTinyAsrModel,
                             onShowMessage = showMessage,

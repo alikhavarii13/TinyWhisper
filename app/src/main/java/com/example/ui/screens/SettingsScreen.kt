@@ -60,6 +60,7 @@ import com.example.core.asr.OfflinePackStatus
 import com.example.core.asr.SupportedLanguages
 import com.example.core.asr.WhisperBridgeContract
 import com.example.core.asr.tinyasr.LocalTinyAsrModel
+import com.example.core.asr.tinyasr.PackDownloadState
 import com.example.core.asr.tinyasr.TinyAsrDiagnostics
 import com.example.core.asr.tinyasr.TinyAsrPackInfo
 import com.example.core.data.ThemeMode
@@ -75,10 +76,14 @@ fun SettingsScreen(
     tinyAsrDiagnostics: TinyAsrDiagnostics,
     tinyAsrModels: List<LocalTinyAsrModel>,
     tinyAsrReferencePacks: List<TinyAsrPackInfo>,
+    tinyAsrDownloadStates: Map<String, PackDownloadState>,
     isImportingModel: Boolean,
     offlineDownloadMessage: String?,
     onSelectBackend: (EngineBackend) -> Unit,
     onImportTinyAsrModel: (Uri) -> Unit,
+    onDownloadTinyAsrPack: (TinyAsrPackInfo) -> Unit,
+    onCancelTinyAsrDownload: (String) -> Unit,
+    onDismissTinyAsrDownloadError: (String) -> Unit,
     onSelectTinyAsrModel: (String) -> Unit,
     onDeleteTinyAsrModel: (String) -> Unit,
     onShowMessage: (String) -> Unit,
@@ -132,12 +137,15 @@ fun SettingsScreen(
                     models = tinyAsrModels,
                     selectedModelName = preferences.selectedTinyAsrModel,
                     referencePacks = tinyAsrReferencePacks,
+                    downloadStates = tinyAsrDownloadStates,
                     isImporting = isImportingModel,
                     onSelectBackend = onSelectBackend,
                     onImportModelUri = onImportTinyAsrModel,
+                    onDownloadPack = onDownloadTinyAsrPack,
+                    onCancelDownload = onCancelTinyAsrDownload,
+                    onDismissDownloadError = onDismissTinyAsrDownloadError,
                     onSelectModel = onSelectTinyAsrModel,
-                    onDeleteModel = onDeleteTinyAsrModel,
-                    onCopiedNotice = onShowMessage
+                    onDeleteModel = onDeleteTinyAsrModel
                 )
             }
 
@@ -418,7 +426,7 @@ fun SettingsScreen(
                             Text("Offline Privacy Guarantee", style = MaterialTheme.typography.titleSmall)
                         }
                         Text(
-                            text = "WhisperKey declares zero INTERNET permission. Audio capture, custom dictionary expansion, and transcript storage stay strictly on this device.",
+                            text = "Audio capture, TinyASR inference, dictionary expansion, and history stay strictly on this device. Network access is used solely when you tap Get to download official TinyASR .tzf.gz language packs from Hugging Face.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

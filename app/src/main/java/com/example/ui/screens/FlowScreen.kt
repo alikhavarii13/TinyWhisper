@@ -30,13 +30,22 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -76,8 +85,10 @@ import com.example.core.asr.SupportedLanguages
 import com.example.core.asr.TextPostProcessor
 import com.example.core.data.SnippetRuleEntity
 import com.example.core.data.UserPreferences
+import com.example.core.system.FloatingBubbleStatus
 import com.example.core.system.ImeSetupStatus
 import com.example.core.system.ImeStatusChecker
+import com.example.core.system.OverlayStatusChecker
 import com.example.ui.PlaygroundState
 import com.example.ui.components.AcousticWaveformBar
 import com.example.ui.components.DictationOrbButton
@@ -86,12 +97,14 @@ import com.example.ui.components.StatusPill
 @Composable
 fun FlowScreen(
     imeStatus: ImeSetupStatus,
+    floatingBubbleStatus: FloatingBubbleStatus,
     capabilities: AsrCapabilities,
     asrState: AsrState,
     preferences: UserPreferences,
     playground: PlaygroundState,
     enabledRules: List<SnippetRuleEntity>,
     onRequestMicPermission: () -> Unit,
+    onToggleFloatingBubble: () -> Unit,
     onToggleDictation: () -> Unit,
     onTextChange: (String) -> Unit,
     onInsertSnippet: (String) -> Unit,
@@ -100,6 +113,7 @@ fun FlowScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var showOptionalImeSetup by remember { mutableStateOf(imeStatus.isFullyReady) }
     val isListening = asrState is AsrState.Listening
     val isInitializing = asrState is AsrState.Initializing
     val isProcessing = asrState is AsrState.Processing
@@ -120,25 +134,72 @@ fun FlowScreen(
             item {
                 HeroBannerCard(
                     imeStatus = imeStatus,
+                    floatingBubbleActive = floatingBubbleStatus.isServiceRunning,
                     capabilities = capabilities,
                     languageCode = language.shortCode,
                     profileLabel = profile.label
                 )
             }
 
-            // System-Wide Keyboard Setup Card (prominent when incomplete, sleek pill when ready)
+            // Primary: Wispr Flow-style Floating Voice Icon (keeps your existing keyboard!)
+            item {
+                FloatingBubbleCard(
+                    status = floatingBubbleStatus,
+                    onGrantMic = onRequestMicPermission,
+                    onAllowOverlay = { OverlayStatusChecker.openOverlayPermissionSettings(context) },
+                    onEnableAutoPaste = { OverlayStatusChecker.openAccessibilitySettings(context) },
+                    onToggleBubble = onToggleFloatingBubble
+                )
+            }
+
+            // Secondary / Optional: Full Voice Keyboard (IME)
             item {
                 if (imeStatus.isFullyReady) {
                     ReadySystemBar(
                         onSwitchKeyboard = { ImeStatusChecker.showInputMethodPicker(context) }
                     )
                 } else {
-                    SetupChecklistCard(
-                        status = imeStatus,
-                        onGrantMic = onRequestMicPermission,
-                        onEnableIme = { ImeStatusChecker.openInputMethodSettings(context) },
-                        onSelectIme = { ImeStatusChecker.showInputMethodPicker(context) }
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showOptionalImeSetup = !showOptionalImeSetup }
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("toggle_optional_ime_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Keyboard,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Optional: Full WhisperKey keyboard (IME)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showOptionalImeSetup) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AnimatedVisibility(visible = showOptionalImeSetup) {
+                            SetupChecklistCard(
+                                status = imeStatus,
+                                onGrantMic = onRequestMicPermission,
+                                onEnableIme = { ImeStatusChecker.openInputMethodSettings(context) },
+                                onSelectIme = { ImeStatusChecker.showInputMethodPicker(context) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -379,8 +440,8 @@ fun FlowScreen(
                     )
                     HighlightStatCard(
                         icon = Icons.Outlined.Shield,
-                        title = "Zero Internet",
-                        subtitle = "No network perm",
+                        title = "Local Audio",
+                        subtitle = "Offline inference",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -394,6 +455,7 @@ fun FlowScreen(
 @Composable
 private fun HeroBannerCard(
     imeStatus: ImeSetupStatus,
+    floatingBubbleActive: Boolean,
     capabilities: AsrCapabilities,
     languageCode: String,
     profileLabel: String
@@ -471,16 +533,136 @@ private fun HeroBannerCard(
                         color = Color(0xFFF2F5F9)
                     )
                     Text(
-                        text = if (imeStatus.isFullyReady) {
-                            "Offline voice keyboard active across all apps · $profileLabel"
-                        } else {
-                            "System-wide offline voice dictation for every text field."
+                        text = when {
+                            floatingBubbleActive -> "Floating offline voice icon active over any app · $profileLabel"
+                            imeStatus.isFullyReady -> "Offline voice keyboard active across all apps · $profileLabel"
+                            else -> "Floating offline voice icon for any app — keep your keyboard."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFB7C3D4),
                         maxLines = 2
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingBubbleCard(
+    status: FloatingBubbleStatus,
+    onGrantMic: () -> Unit,
+    onAllowOverlay: () -> Unit,
+    onEnableAutoPaste: () -> Unit,
+    onToggleBubble: () -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (status.isServiceRunning) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Floating Voice Icon",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Keep Gboard or Samsung Keyboard — tap the floating mic over any app",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.size(8.dp))
+                StatusPill(
+                    label = when {
+                        status.isServiceRunning -> "ACTIVE"
+                        status.canShowBubble -> "READY"
+                        else -> "${status.completedSteps}/3"
+                    },
+                    accentColor = when {
+                        status.isServiceRunning -> MaterialTheme.colorScheme.primary
+                        status.canShowBubble -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.secondary
+                    }
+                )
+            }
+
+            SetupStepRow(
+                icon = Icons.Filled.Mic,
+                title = "Microphone Access",
+                subtitle = "Local audio capture for TinyASR",
+                completed = status.hasMicPermission,
+                actionLabel = stringResource(R.string.action_grant_mic),
+                testTag = "bubble_step_mic",
+                onClick = onGrantMic
+            )
+            SetupStepRow(
+                icon = Icons.Filled.Layers,
+                title = "Display Over Other Apps",
+                subtitle = "Lets the floating mic stay visible in any app",
+                completed = status.hasOverlayPermission,
+                actionLabel = stringResource(R.string.action_allow_overlay),
+                testTag = "bubble_step_overlay",
+                onClick = onAllowOverlay
+            )
+            SetupStepRow(
+                icon = Icons.Outlined.AutoFixHigh,
+                title = "Auto-Insert into Text Fields (Optional)",
+                subtitle = if (status.isAccessibilityEnabled) {
+                    "Inserts text directly where your cursor is"
+                } else {
+                    "Without this, dictated text is copied to clipboard"
+                },
+                completed = status.isAccessibilityEnabled,
+                actionLabel = stringResource(R.string.action_enable_autopaste),
+                testTag = "bubble_step_accessibility",
+                onClick = onEnableAutoPaste
+            )
+
+            Button(
+                onClick = onToggleBubble,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (status.isServiceRunning) {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    contentColor = if (status.isServiceRunning) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onPrimary
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("toggle_floating_bubble_button")
+            ) {
+                Icon(
+                    imageVector = if (status.isServiceRunning) Icons.Filled.CheckCircle else Icons.Filled.Layers,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = if (status.isServiceRunning) "Hide Floating Icon" else "Show Floating Icon",
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
     }

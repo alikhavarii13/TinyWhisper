@@ -535,7 +535,7 @@ class TinyAsrEngine(
     }
 
     override fun triggerOfflineModelDownload(languageTag: String, onStatus: (String) -> Unit) {
-        onStatus("English, Russian & Ukrainian (en-ru-uk.tzf.gz) is already built in! Import extra packs from Settings.")
+        onStatus("Use the TinyASR card above to download language packs directly in the app (en-ru-uk is already built in).")
     }
 
     override fun release() {
