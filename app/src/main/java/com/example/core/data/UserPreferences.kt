@@ -31,6 +31,8 @@ data class UserPreferences(
     val holdToTalkMode: Boolean = false,
     val selectedLanguageTag: String = "en-US",
     val preferredProfileId: String = "LOW_LATENCY",
+    val engineBackendId: String = "AUTO",
+    val selectedTinyAsrModel: String = "",
     val themeMode: ThemeMode = ThemeMode.DARK
 )
 
@@ -46,6 +48,8 @@ class UserPreferencesRepository(private val context: Context) {
         val HOLD_TO_TALK = booleanPreferencesKey("hold_to_talk")
         val LANGUAGE_TAG = stringPreferencesKey("language_tag")
         val PROFILE_ID = stringPreferencesKey("profile_id")
+        val ENGINE_BACKEND = stringPreferencesKey("engine_backend")
+        val TINY_ASR_MODEL = stringPreferencesKey("tiny_asr_model")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
@@ -60,6 +64,8 @@ class UserPreferencesRepository(private val context: Context) {
             holdToTalkMode = prefs[Keys.HOLD_TO_TALK] ?: false,
             selectedLanguageTag = prefs[Keys.LANGUAGE_TAG] ?: "en-US",
             preferredProfileId = prefs[Keys.PROFILE_ID] ?: "LOW_LATENCY",
+            engineBackendId = prefs[Keys.ENGINE_BACKEND] ?: "AUTO",
+            selectedTinyAsrModel = prefs[Keys.TINY_ASR_MODEL] ?: "",
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE])
         )
     }
@@ -98,6 +104,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setProfileId(profileId: String) {
         context.whisperKeyDataStore.edit { it[Keys.PROFILE_ID] = profileId }
+    }
+
+    suspend fun setEngineBackendId(backendId: String) {
+        context.whisperKeyDataStore.edit { it[Keys.ENGINE_BACKEND] = backendId }
+    }
+
+    suspend fun setSelectedTinyAsrModel(fileName: String) {
+        context.whisperKeyDataStore.edit { it[Keys.TINY_ASR_MODEL] = fileName }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

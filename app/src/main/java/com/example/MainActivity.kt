@@ -18,7 +18,12 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels {
         val app = application as WhisperKeyApp
-        MainViewModel.Factory(app, app.container.repository)
+        MainViewModel.Factory(
+            app,
+            app.container.repository,
+            app.container.tinyAsrModelManager,
+            app.container.sharedTinyAsrEngine
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -51,22 +51,37 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import android.net.Uri
 import com.example.core.asr.AsrCapabilities
 import com.example.core.asr.AsrMode
+import com.example.core.asr.EngineBackend
 import com.example.core.asr.EngineProfile
 import com.example.core.asr.OfflinePackStatus
 import com.example.core.asr.SupportedLanguages
 import com.example.core.asr.WhisperBridgeContract
+import com.example.core.asr.tinyasr.LocalTinyAsrModel
+import com.example.core.asr.tinyasr.TinyAsrDiagnostics
+import com.example.core.asr.tinyasr.TinyAsrPackInfo
 import com.example.core.data.ThemeMode
 import com.example.core.data.UserPreferences
 import com.example.core.system.ImeStatusChecker
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TinyAsrSettingsCard
 
 @Composable
 fun SettingsScreen(
     preferences: UserPreferences,
     capabilities: AsrCapabilities,
+    tinyAsrDiagnostics: TinyAsrDiagnostics,
+    tinyAsrModels: List<LocalTinyAsrModel>,
+    tinyAsrReferencePacks: List<TinyAsrPackInfo>,
+    isImportingModel: Boolean,
     offlineDownloadMessage: String?,
+    onSelectBackend: (EngineBackend) -> Unit,
+    onImportTinyAsrModel: (Uri) -> Unit,
+    onSelectTinyAsrModel: (String) -> Unit,
+    onDeleteTinyAsrModel: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
     onRefreshCapabilities: () -> Unit,
     onTriggerDownload: () -> Unit,
     onSelectLanguage: (String) -> Unit,
@@ -107,6 +122,23 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            // Telegram TinyASR Engine & Model Pack Manager
+            item {
+                TinyAsrSettingsCard(
+                    selectedBackend = EngineBackend.fromId(preferences.engineBackendId),
+                    diagnostics = tinyAsrDiagnostics,
+                    models = tinyAsrModels,
+                    selectedModelName = preferences.selectedTinyAsrModel,
+                    referencePacks = tinyAsrReferencePacks,
+                    isImporting = isImportingModel,
+                    onSelectBackend = onSelectBackend,
+                    onImportModelUri = onImportTinyAsrModel,
+                    onSelectModel = onSelectTinyAsrModel,
+                    onDeleteModel = onDeleteTinyAsrModel,
+                    onCopiedNotice = onShowMessage
+                )
             }
 
             // Real Engine Diagnostics Card
@@ -157,6 +189,7 @@ fun SettingsScreen(
                             StatusPill(
                                 label = capabilities.activeMode.label.uppercase(),
                                 accentColor = when (capabilities.activeMode) {
+                                    AsrMode.TINY_ASR -> MaterialTheme.colorScheme.primary
                                     AsrMode.ON_DEVICE -> MaterialTheme.colorScheme.primary
                                     AsrMode.OFFLINE_PREFERRED -> MaterialTheme.colorScheme.secondary
                                     AsrMode.UNAVAILABLE -> MaterialTheme.colorScheme.error

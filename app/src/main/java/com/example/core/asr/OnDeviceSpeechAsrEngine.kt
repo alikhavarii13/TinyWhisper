@@ -178,6 +178,7 @@ class OnDeviceSpeechAsrEngine(context: Context) : AsrEngine {
             activeMode = mode
 
             val initialDetail = when (mode) {
+                AsrMode.TINY_ASR -> "TinyASR INT4 runtime active."
                 AsrMode.ON_DEVICE -> "Hardware-accelerated on-device speech recognizer detected."
                 AsrMode.OFFLINE_PREFERRED -> "Using system speech recognizer with offline-preferred flag."
                 AsrMode.UNAVAILABLE -> "No speech recognition service found on this Android device."

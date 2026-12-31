@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>WhisperKey TinyASR WASM Host</title>
+</head>
+<body>
+<script>
+(function () {
+  "use strict";
+
+  const BEAM = 1; // Greedy decoding for minimum latency in WASM
+  let exports = null;
+  let memory = null;
+  let vadBytes = null;
+  let loadedModels = {}; // fileName -> pointer
+  let currentModelFile = null;
+  let currentModelPtr = 0;
+  let currentSession = 0;
+  let frozenWords = [];
+  let openWords = [];
+  let tailWords = [];
+
+  function memU8() {
+    return new Uint8Array(memory.buffer);
+  }
+
+  function readCString(ptr) {
+    if (!ptr) return "";
+    const m = memU8();
+    let end = ptr;
+    while (m[end] !== 0) end++;
+    return new TextDecoder().decode(m.slice(ptr, end));
+  }
+
+  function allocBytes(bytes) {
+    const ptr = exports.tinyasr_alloc(bytes.length);
+    memU8().set(bytes, ptr);
+    return [ptr, bytes.length];
+  }
+
+  function allocCString(str) {
+    return allocBytes(new TextEncoder().encode((str || "") + "\0"));
+  }
+
+  function freePair(pair) {
+    if (pair && pair[0]) exports.tinyasr_dealloc(pair[0], pair[1]);
+  }
+
+  function withFloat32(floats, fn) {
+    const byteLen = floats.length * 4;
+    const ptr = exports.tinyasr_alloc(byteLen);
+    new Float32Array(memory.buffer, ptr, floats.length).set(floats);
+    try {
+      return fn(ptr);
+    } finally {
+      exports.tinyasr_dealloc(ptr, byteLen);
+    }
+  }
+
+  function wordsToText(arr) {
+    if (!arr || !arr.length) return "";
+    let out = "";
+    for (let i = 0; i < arr.length; i++) {
+      const w = arr[i];
+      if (!w) continue;
+      if (w.text === "\n" || w.text === "\n\n") {
+        out += w.text;
+        continue;
+      }
+      if (out.length > 0 && !out.endsWith("\n") && !w.join) {
+        out += " ";
+      }
+      out += w.text;
+    }
+    return out;
+  }
+
+  function renderFullTranscript() {
+    let parts = [];
+    const f = wordsToText(frozenWords);
+    const o = wordsToText(openWords);
+    const t = wordsToText(tailWords);
+    if (f) parts.push(f);
+    if (o) {
+      if (parts.length && !(openWords[0] && openWords[0].join) && !parts[parts.length - 1].endsWith("\n")) {
+        parts.push(" " + o);
+      } else {
+        parts.push(o);
+      }
+    }
+    if (t) {
+      if (parts.length && !(tailWords[0] && tailWords[0].join) && !parts[parts.length - 1].endsWith("\n")) {
+        parts.push(" " + t);
+      } else {
+        parts.push(t);
+      }
+    }
+    return parts.join("").trim();
+  }
+
+  function applyEvents(jsonText) {
+    if (!jsonText) return;
+    let events;
+    try {
+      events = JSON.parse(jsonText);
+    } catch (_) {
+      return;
+    }
+    if (!Array.isArray(events)) return;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (!e) continue;
+      if (e.type === "commit") {
+        if (Array.isArray(e.words)) frozenWords.push(...e.words);
+        openWords = [];
+        tailWords = [];
+      } else if (e.type === "replace") {
+        frozenWords = Array.isArray(e.words) ? e.words.slice() : [];
+        openWords = [];
+        tailWords = [];
+      } else if (e.type === "partial") {
+        openWords = Array.isArray(e.open) ? e.open : [];
+        tailWords = Array.isArray(e.tail) ? e.tail : [];
+      }
+    }
+  }
+
+  function base64ToFloat32Array(b64) {
+    const binary = atob(b64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+    return new Float32Array(bytes.buffer);
+  }
+
+  async function initRuntime() {
+    try {
+      const imports = { env: { now: () => performance.now() / 1000 } };
+      const wasmRes = await fetch("https://tinyasr.local/tinyasr.wasm");
+      if (!wasmRes.ok) throw new Error("Failed to load tinyasr.wasm: " + wasmRes.status);
+      const wasmBytes = await wasmRes.arrayBuffer();
+      const module = await WebAssembly.compile(wasmBytes);
+      const instance = await WebAssembly.instantiate(module, imports);
+      exports = instance.exports;
+      memory = exports.memory;
+
+      const vadRes = await fetch("https://tinyasr.local/silero_vad.onnx");
+      if (!vadRes.ok) throw new Error("Failed to load silero_vad.onnx: " + vadRes.status);
+      vadBytes = new Uint8Array(await vadRes.arrayBuffer());
+
+      window.AndroidBridge.onReady();
+    } catch (err) {
+      window.AndroidBridge.onError(String(err && err.message || err));
+    }
+  }
+
+  async function ensureModelLoaded(fileName) {
+    if (!exports || !vadBytes) {
+      throw new Error("TinyASR WASM runtime is not initialized yet.");
+    }
+    if (loadedModels[fileName]) {
+      currentModelFile = fileName;
+      currentModelPtr = loadedModels[fileName];
+      return 0;
+    }
+
+    const t0 = performance.now();
+    const res = await fetch("https://tinyasr.local/models/" + encodeURIComponent(fileName));
+    if (!res.ok) throw new Error("Failed to read model pack " + fileName + " (" + res.status + ")");
+    const modelBytes = new Uint8Array(await res.arrayBuffer());
+
+    const mPair = allocBytes(modelBytes);
+    const vPair = allocBytes(vadBytes);
+    const errPtr = exports.tinyasr_alloc(256);
+    memU8()[errPtr] = 0;
+
+    let modelHandle = 0;
+    let errMsg = "";
+    try {
+      modelHandle = exports.tinyasr_load(mPair[0], mPair[1], vPair[0], vPair[1], errPtr, 256);
+      errMsg = readCString(errPtr);
+    } finally {
+      freePair(mPair);
+      freePair(vPair);
+      exports.tinyasr_dealloc(errPtr, 256);
+    }
+
+    if (!modelHandle) {
+      throw new Error(errMsg || ("Could not load TinyASR model " + fileName));
+    }
+
+    loadedModels[fileName] = modelHandle;
+    currentModelFile = fileName;
+    currentModelPtr = modelHandle;
+    const elapsedMs = Math.round(performance.now() - t0);
+    window.AndroidBridge.onModelLoaded(fileName, elapsedMs);
+    return elapsedMs;
+  }
+
+  function freeCurrentSession() {
+    if (currentSession) {
+      try { exports.tinyasr_session_free(currentSession); } catch (_) {}
+      currentSession = 0;
+    }
+  }
+
+  window.__tinyasr = {
+    async loadModel(fileName) {
+      try {
+        await ensureModelLoaded(fileName);
+      } catch (err) {
+        window.AndroidBridge.onError(String(err && err.message || err));
+      }
+    },
+
+    async startSession(fileName, langCode) {
+      try {
+        await ensureModelLoaded(fileName);
+        freeCurrentSession();
+        frozenWords = [];
+        openWords = [];
+        tailWords = [];
+
+        const lPair = allocCString(langCode || "en");
+        const errPtr = exports.tinyasr_alloc(512);
+        memU8()[errPtr] = 0;
+        let session = 0;
+        let errMsg = "";
+        try {
+          session = exports.tinyasr_session_new(
+            currentModelPtr,
+            lPair[0],
+            exports.tinyasr_clock(),
+            BEAM,
+            0,
+            errPtr,
+            512
+          );
+          errMsg = readCString(errPtr);
+        } finally {
+          freePair(lPair);
+          exports.tinyasr_dealloc(errPtr, 512);
+        }
+
+        if (!session) {
+          throw new Error(errMsg || ("Failed to start TinyASR session for language '" + langCode + "'"));
+        }
+        currentSession = session;
+        window.AndroidBridge.onSessionStarted(fileName, langCode);
+      } catch (err) {
+        window.AndroidBridge.onError(String(err && err.message || err));
+      }
+    },
+
+    pushPcm(base64Float32) {
+      if (!currentSession || !exports) return;
+      try {
+        const floats = base64ToFloat32Array(base64Float32);
+        const evPtr = withFloat32(floats, ptr =>
+          exports.tinyasr_session_push(currentSession, ptr, floats.length)
+        );
+        const evJson = readCString(evPtr);
+        if (evJson) {
+          applyEvents(evJson);
+          const text = renderFullTranscript();
+          if (text) window.AndroidBridge.onPartial(text);
+        }
+      } catch (err) {
+        window.AndroidBridge.onError(String(err && err.message || err));
+      }
+    },
+
+    finishSession() {
+      if (!currentSession || !exports) {
+        window.AndroidBridge.onFinal(renderFullTranscript());
+        return;
+      }
+      try {
+        const evPtr = exports.tinyasr_session_finish(currentSession);
+        const evJson = readCString(evPtr);
+        if (evJson) applyEvents(evJson);
+        const finalText = renderFullTranscript();
+        freeCurrentSession();
+        window.AndroidBridge.onFinal(finalText);
+      } catch (err) {
+        freeCurrentSession();
+        window.AndroidBridge.onError(String(err && err.message || err));
+      }
+    },
+
+    cancelSession() {
+      freeCurrentSession();
+      frozenWords = [];
+      openWords = [];
+      tailWords = [];
+    }
+  };
+
+  initRuntime();
+})();
+</script>
+</body>
+</html>

@@ -20,6 +20,27 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val enableTinyAsrNative = (project.findProperty("enableTinyAsrNative") as? String)?.toBoolean() == true
+    if (enableTinyAsrNative) {
+      ndk {
+        abiFilters += listOf("arm64-v8a")
+      }
+    }
+  }
+
+  val enableTinyAsrNative = (project.findProperty("enableTinyAsrNative") as? String)?.toBoolean() == true
+  if (enableTinyAsrNative) {
+    externalNativeBuild {
+      cmake {
+        path = file("${rootDir}/native/tinyasr_android/CMakeLists.txt")
+        version = "3.22.1"
+      }
+    }
+  }
+
+  androidResources {
+    noCompress += listOf("wasm", "gz", "tzf", "onnx")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

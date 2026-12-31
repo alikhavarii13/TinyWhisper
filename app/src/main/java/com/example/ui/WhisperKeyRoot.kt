@@ -88,6 +88,9 @@ fun WhisperKeyRoot(
     val transcripts by viewModel.transcripts.collectAsStateWithLifecycle()
     val historySummary by viewModel.historySummary.collectAsStateWithLifecycle()
     val offlineDownloadMessage by viewModel.offlineDownloadMessage.collectAsStateWithLifecycle()
+    val tinyAsrDiagnostics by viewModel.tinyAsrDiagnostics.collectAsStateWithLifecycle()
+    val tinyAsrModels by viewModel.tinyAsrModels.collectAsStateWithLifecycle()
+    val modelImportInProgress by viewModel.modelImportInProgress.collectAsStateWithLifecycle()
 
     val enabledRules = remember(rules) { rules.filter { it.isEnabled } }
 
@@ -242,7 +245,16 @@ fun WhisperKeyRoot(
                         AppTab.SETTINGS -> SettingsScreen(
                             preferences = preferences,
                             capabilities = capabilities,
+                            tinyAsrDiagnostics = tinyAsrDiagnostics,
+                            tinyAsrModels = tinyAsrModels,
+                            tinyAsrReferencePacks = viewModel.tinyAsrModelManager.referencePacks,
+                            isImportingModel = modelImportInProgress,
                             offlineDownloadMessage = offlineDownloadMessage,
+                            onSelectBackend = viewModel::setEngineBackend,
+                            onImportTinyAsrModel = viewModel::importTinyAsrModel,
+                            onSelectTinyAsrModel = viewModel::selectTinyAsrModel,
+                            onDeleteTinyAsrModel = viewModel::deleteTinyAsrModel,
+                            onShowMessage = showMessage,
                             onRefreshCapabilities = viewModel::refreshSystemStatus,
                             onTriggerDownload = viewModel::triggerOfflineDownload,
                             onSelectLanguage = viewModel::setLanguage,

@@ -35,8 +35,9 @@ import com.example.WhisperKeyApp
 import com.example.core.asr.AsrConfig
 import com.example.core.asr.AsrMode
 import com.example.core.asr.AsrState
+import com.example.core.asr.EngineBackend
 import com.example.core.asr.EngineProfile
-import com.example.core.asr.OnDeviceSpeechAsrEngine
+import com.example.core.asr.HybridAsrEngine
 import com.example.core.asr.PostProcessOptions
 import com.example.core.asr.ProcessedOutput
 import com.example.core.asr.SupportedLanguages
@@ -80,7 +81,7 @@ class WhisperInputMethodService : InputMethodService() {
     private val repeatHandler = Handler(Looper.getMainLooper())
 
     private lateinit var repository: WhisperKeyRepository
-    private lateinit var asrEngine: OnDeviceSpeechAsrEngine
+    private lateinit var asrEngine: HybridAsrEngine
 
     private var currentPrefs: UserPreferences = UserPreferences()
     private var enabledRules: List<SnippetRuleEntity> = emptyList()
@@ -120,17 +121,23 @@ class WhisperInputMethodService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
-        repository = (application as WhisperKeyApp).container.repository
-        asrEngine = OnDeviceSpeechAsrEngine(this)
+        val appContainer = (application as WhisperKeyApp).container
+        repository = appContainer.repository
+        asrEngine = HybridAsrEngine(
+            this,
+            appContainer.tinyAsrModelManager,
+            appContainer.sharedTinyAsrEngine
+        )
 
         serviceScope.launch {
             repository.preferences.collectLatest { prefs ->
-                val languageChanged = prefs.selectedLanguageTag != currentPrefs.selectedLanguageTag
                 currentPrefs = prefs
                 updateLanguageBadge()
-                if (languageChanged) {
-                    asrEngine.refreshCapabilities(prefs.selectedLanguageTag)
-                }
+                asrEngine.configure(
+                    backend = EngineBackend.fromId(prefs.engineBackendId),
+                    tinyModelFileName = prefs.selectedTinyAsrModel.ifBlank { null },
+                    languageTag = prefs.selectedLanguageTag
+                )
             }
         }
         serviceScope.launch {
@@ -147,12 +154,14 @@ class WhisperInputMethodService : InputMethodService() {
         serviceScope.launch {
             asrEngine.capabilities.collectLatest { caps ->
                 modeBadgeView?.text = when (caps.activeMode) {
+                    AsrMode.TINY_ASR -> "TINYASR INT4"
                     AsrMode.ON_DEVICE -> "ON-DEVICE"
                     AsrMode.OFFLINE_PREFERRED -> "OFFLINE"
                     AsrMode.UNAVAILABLE -> "NO ASR"
                 }
                 modeBadgeView?.setTextColor(
                     when (caps.activeMode) {
+                        AsrMode.TINY_ASR -> accentMint
                         AsrMode.ON_DEVICE -> accentMint
                         AsrMode.OFFLINE_PREFERRED -> accentAmber
                         AsrMode.UNAVAILABLE -> accentCoral

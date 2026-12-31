@@ -447,6 +447,7 @@ private fun HeroBannerCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val modeColor = when (capabilities.activeMode) {
+                        AsrMode.TINY_ASR -> Color(0xFF22E3B6)
                         AsrMode.ON_DEVICE -> Color(0xFF22E3B6)
                         AsrMode.OFFLINE_PREFERRED -> Color(0xFFFFB547)
                         AsrMode.UNAVAILABLE -> Color(0xFFFF5A5F)

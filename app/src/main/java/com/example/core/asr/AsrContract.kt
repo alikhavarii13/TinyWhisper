@@ -37,9 +37,21 @@ enum class EngineProfile(
 }
 
 enum class AsrMode(val label: String, val isStrictlyOnDevice: Boolean) {
+    TINY_ASR("TinyASR INT4", true),
     ON_DEVICE("On-Device Engine", true),
     OFFLINE_PREFERRED("Offline Preferred", false),
     UNAVAILABLE("No Recognizer", false)
+}
+
+enum class EngineBackend(val id: String, val label: String, val subtitle: String) {
+    AUTO("AUTO", "Auto (TinyASR INT4)", "Uses built-in Telegram TinyASR WASM, falls back to OS if needed"),
+    TINY_ASR("TINY_ASR", "TinyASR Only", "Built-in Telegram INT4 Zipformer + Silero VAD (offline)"),
+    ANDROID_ON_DEVICE("ANDROID_ON_DEVICE", "Android On-Device", "System SpeechRecognizer offline engine");
+
+    companion object {
+        fun fromId(id: String?): EngineBackend =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
 }
 
 enum class OfflinePackStatus {
@@ -58,14 +70,15 @@ data class LanguageOption(
 
 object SupportedLanguages {
     val all: List<LanguageOption> = listOf(
-        LanguageOption("en-US", "English (US)", "EN"),
-        LanguageOption("en-GB", "English (UK)", "GB"),
+        LanguageOption("en-US", "English (Built-in)", "EN"),
+        LanguageOption("ru-RU", "Russian (Built-in)", "RU"),
+        LanguageOption("uk-UA", "Ukrainian (Built-in)", "UK"),
         LanguageOption("es-ES", "Spanish", "ES"),
         LanguageOption("fr-FR", "French", "FR"),
         LanguageOption("de-DE", "German", "DE"),
         LanguageOption("it-IT", "Italian", "IT"),
         LanguageOption("pt-BR", "Portuguese (BR)", "PT"),
-        LanguageOption("nl-NL", "Dutch", "NL"),
+        LanguageOption("ar", "Arabic", "AR"),
         LanguageOption("hi-IN", "Hindi", "HI"),
         LanguageOption("ja-JP", "Japanese", "JA"),
         LanguageOption("ko-KR", "Korean", "KO"),

@@ -8,11 +8,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.asr.AsrCapabilities
 import com.example.core.asr.AsrConfig
 import com.example.core.asr.AsrState
+import android.net.Uri
+import com.example.core.asr.EngineBackend
 import com.example.core.asr.EngineProfile
-import com.example.core.asr.OnDeviceSpeechAsrEngine
+import com.example.core.asr.HybridAsrEngine
 import com.example.core.asr.PostProcessOptions
 import com.example.core.asr.ProcessedOutput
 import com.example.core.asr.TextPostProcessor
+import com.example.core.asr.tinyasr.LocalTinyAsrModel
+import com.example.core.asr.tinyasr.TinyAsrDiagnostics
+import com.example.core.asr.tinyasr.TinyAsrModelManager
 import com.example.core.data.RuleCategory
 import com.example.core.data.SnippetRuleEntity
 import com.example.core.data.ThemeMode
@@ -49,13 +54,20 @@ data class PlaygroundState(
 
 class MainViewModel(
     application: Application,
-    private val repository: WhisperKeyRepository
+    private val repository: WhisperKeyRepository,
+    val tinyAsrModelManager: TinyAsrModelManager,
+    sharedTinyAsrEngine: com.example.core.asr.tinyasr.TinyAsrEngine
 ) : AndroidViewModel(application) {
 
-    private val asrEngine = OnDeviceSpeechAsrEngine(application)
+    private val asrEngine = HybridAsrEngine(application, tinyAsrModelManager, sharedTinyAsrEngine)
 
     val asrState: StateFlow<AsrState> = asrEngine.state
     val capabilities: StateFlow<AsrCapabilities> = asrEngine.capabilities
+    val tinyAsrDiagnostics: StateFlow<TinyAsrDiagnostics> = asrEngine.tinyAsrDiagnostics
+    val tinyAsrModels: StateFlow<List<LocalTinyAsrModel>> = tinyAsrModelManager.models
+
+    private val _modelImportInProgress = MutableStateFlow(false)
+    val modelImportInProgress: StateFlow<Boolean> = _modelImportInProgress.asStateFlow()
 
     val preferences: StateFlow<UserPreferences> = repository.preferences
         .stateIn(
@@ -115,7 +127,11 @@ class MainViewModel(
         }
         viewModelScope.launch {
             preferences.collectLatest { prefs ->
-                asrEngine.refreshCapabilities(prefs.selectedLanguageTag)
+                asrEngine.configure(
+                    backend = EngineBackend.fromId(prefs.engineBackendId),
+                    tinyModelFileName = prefs.selectedTinyAsrModel.ifBlank { null },
+                    languageTag = prefs.selectedLanguageTag
+                )
             }
         }
     }
@@ -378,6 +394,45 @@ class MainViewModel(
         repository.preferencesRepository.setThemeMode(mode)
     }
 
+    fun setEngineBackend(backend: EngineBackend) = viewModelScope.launch {
+        repository.preferencesRepository.setEngineBackendId(backend.id)
+    }
+
+    fun selectTinyAsrModel(fileName: String) = viewModelScope.launch {
+        repository.preferencesRepository.setSelectedTinyAsrModel(fileName)
+        asrEngine.configure(
+            backend = EngineBackend.fromId(preferences.value.engineBackendId),
+            tinyModelFileName = fileName,
+            languageTag = preferences.value.selectedLanguageTag
+        )
+        _toastEvents.tryEmit("Active TinyASR pack: $fileName")
+    }
+
+    fun importTinyAsrModel(uri: Uri) {
+        viewModelScope.launch {
+            _modelImportInProgress.value = true
+            val result = tinyAsrModelManager.importModel(uri)
+            _modelImportInProgress.value = false
+            result.onSuccess { model ->
+                repository.preferencesRepository.setSelectedTinyAsrModel(model.fileName)
+                asrEngine.refreshCapabilities(preferences.value.selectedLanguageTag)
+                _toastEvents.tryEmit("Imported ${model.fileName} (${model.sizeMegabytes})")
+            }.onFailure { err ->
+                _toastEvents.tryEmit(err.message ?: "Failed to import TinyASR pack")
+            }
+        }
+    }
+
+    fun deleteTinyAsrModel(fileName: String) = viewModelScope.launch {
+        tinyAsrModelManager.deleteModel(fileName)
+        if (preferences.value.selectedTinyAsrModel == fileName) {
+            val next = tinyAsrModelManager.models.value.firstOrNull()?.fileName.orEmpty()
+            repository.preferencesRepository.setSelectedTinyAsrModel(next)
+        }
+        asrEngine.refreshCapabilities(preferences.value.selectedLanguageTag)
+        _toastEvents.tryEmit("Removed $fileName")
+    }
+
     fun triggerOfflineDownload() {
         val tag = preferences.value.selectedLanguageTag
         _offlineDownloadMessage.value = "Requesting offline speech model for $tag..."
@@ -393,11 +448,13 @@ class MainViewModel(
 
     class Factory(
         private val application: Application,
-        private val repository: WhisperKeyRepository
+        private val repository: WhisperKeyRepository,
+        private val tinyAsrModelManager: TinyAsrModelManager,
+        private val sharedTinyAsrEngine: com.example.core.asr.tinyasr.TinyAsrEngine
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(application, repository) as T
+            return MainViewModel(application, repository, tinyAsrModelManager, sharedTinyAsrEngine) as T
         }
     }
 }
