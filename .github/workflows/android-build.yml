@@ -17,16 +17,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Android SDK, NDK, and CMake
         uses: android-actions/setup-android@v3
         with:
-          packages: 'ndk;27.2.12479018 cmake;3.22.1'
+          packages: 'ndk;27.2.12479018 cmake;3.22.1 platforms;android-37.0 build-tools;37.0.0'
           accept-android-sdk-licenses: true
 
       - name: Install Rust toolchain
@@ -38,29 +38,30 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       - name: Build Telegram TinyASR (arm64-v8a)
-        run: |
-          git clone --depth 1 https://github.com/dkaraush/tinyasr.git /tmp/tinyasr
-          cd /tmp/tinyasr
-          cargo ndk -t arm64-v8a -o "$GITHUB_WORKSPACE/native/tinyasr_android/prebuilt" build --release --features c-api
-          mkdir -p "$GITHUB_WORKSPACE/native/tinyasr_android"
-          cp include/tinyasr.h "$GITHUB_WORKSPACE/native/tinyasr_android/tinyasr.h"
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME || env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+        run: bash scripts/build_tinyasr_android.sh
 
       - name: Create debug signing key
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Build WhisperKey Debug APK
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME || env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon :app:assembleDebug -PenableTinyAsrNative=true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

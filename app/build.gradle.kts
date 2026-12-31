@@ -21,15 +21,19 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    ndk {
-      abiFilters += listOf("arm64-v8a")
+    if ((project.findProperty("enableTinyAsrNative") as? String)?.toBoolean() == true) {
+      ndk {
+        abiFilters += listOf("arm64-v8a")
+      }
     }
   }
 
-  externalNativeBuild {
-    cmake {
-      path = file("${rootDir}/native/tinyasr_android/CMakeLists.txt")
-      version = "3.22.1"
+  if ((project.findProperty("enableTinyAsrNative") as? String)?.toBoolean() == true) {
+    externalNativeBuild {
+      cmake {
+        path = file("${rootDir}/native/tinyasr_android/CMakeLists.txt")
+        version = "3.22.1"
+      }
     }
   }
 
