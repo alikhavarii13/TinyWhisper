@@ -1,7 +1,7 @@
 package com.example.core.asr.tinyasr
 
 /**
- * Kotlin JNI bridge to Telegram's TinyASR C API (`libtinyasr_jni.so` linked against
+ * Kotlin JNI bridge to Telegram's TinyASR v10 C API (`libtinyasr_jni.so` linked against
  * `libtinyasr.a` compiled from `github.com/dkaraush/tinyasr` with `--features c-api`).
  *
  * Strictly loaded from bundled build-time `jniLibs` — never downloads executable code at runtime.
@@ -46,11 +46,11 @@ object TinyAsrNativeBridge {
         }
     }
 
-    // Native entry points implemented in native/tinyasr_android/tinyasr_jni.cpp
+    // Native entry points matching native/tinyasr_android/tinyasr_jni.cpp & tinyasr.h v10
     external fun nativeVersion(): String
-    external fun nativeLoadModel(modelPath: String, numThreads: Int): Long
+    external fun nativeLoadModel(modelPath: String, vadPath: String, numThreads: Int): Long
     external fun nativeFreeModel(modelHandle: Long)
-    external fun nativeCreateSession(modelHandle: Long, languageTag: String): Long
+    external fun nativeCreateSession(modelHandle: Long, languageCode: String): Long
     external fun nativePushPcm16(sessionHandle: Long, samples: ShortArray, count: Int): String
     external fun nativeFinishSession(sessionHandle: Long): String
     external fun nativeFreeSession(sessionHandle: Long)
