@@ -21,21 +21,15 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    val enableTinyAsrNative = (project.findProperty("enableTinyAsrNative") as? String)?.toBoolean() == true
-    if (enableTinyAsrNative) {
-      ndk {
-        abiFilters += listOf("arm64-v8a")
-      }
+    ndk {
+      abiFilters += listOf("arm64-v8a")
     }
   }
 
-  val enableTinyAsrNative = (project.findProperty("enableTinyAsrNative") as? String)?.toBoolean() == true
-  if (enableTinyAsrNative) {
-    externalNativeBuild {
-      cmake {
-        path = file("${rootDir}/native/tinyasr_android/CMakeLists.txt")
-        version = "3.22.1"
-      }
+  externalNativeBuild {
+    cmake {
+      path = file("${rootDir}/native/tinyasr_android/CMakeLists.txt")
+      version = "3.22.1"
     }
   }
 
