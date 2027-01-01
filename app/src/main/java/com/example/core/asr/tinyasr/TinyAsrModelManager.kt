@@ -81,9 +81,11 @@ class TinyAsrModelManager(context: Context) {
 
     companion object {
         const val BUNDLED_MODEL_NAME = "en-ru-uk.tzf"
+        private const val BUNDLED_ASSET_MODEL = "tinyasr/en-ru-uk.tzf"
         private const val BUNDLED_ASSET_GZ = "tinyasr/en-ru-uk.tzf.gz"
+        private const val BUNDLED_ASSET_VAD = "tinyasr/silero_vad.onnx"
         private const val BUNDLED_ASSET_VAD_GZ = "tinyasr/silero_vad.onnx.gz"
-        private const val BUNDLED_GZ_BYTES = 33_400_935L
+        private const val BUNDLED_MODEL_BYTES = 38_257_705L
         private const val MIN_VALID_MODEL_BYTES = 1_000_000L
         private const val MAX_REDIRECTS = 6
         private const val CONNECT_TIMEOUT_MS = 15_000
@@ -115,7 +117,8 @@ class TinyAsrModelManager(context: Context) {
     fun hasBundledRuntime(): Boolean {
         return runCatching {
             val entries = appContext.assets.list("tinyasr").orEmpty()
-            entries.contains("tinyasr.wasm") && entries.contains("host.html") && entries.contains("silero_vad.onnx.gz")
+            val hasVad = entries.contains("silero_vad.onnx") || entries.contains("silero_vad.onnx.gz")
+            entries.contains("tinyasr.wasm") && entries.contains("host.html") && hasVad
         }.getOrDefault(false)
     }
 
@@ -123,14 +126,15 @@ class TinyAsrModelManager(context: Context) {
         val result = mutableListOf<LocalTinyAsrModel>()
 
         val hasBundledModel = runCatching {
-            appContext.assets.list("tinyasr").orEmpty().contains("en-ru-uk.tzf.gz")
+            val entries = appContext.assets.list("tinyasr").orEmpty()
+            entries.contains("en-ru-uk.tzf") || entries.contains("en-ru-uk.tzf.gz")
         }.getOrDefault(false)
         if (hasBundledModel) {
             result.add(
                 LocalTinyAsrModel(
                     fileName = BUNDLED_MODEL_NAME,
-                    absolutePath = "asset://$BUNDLED_ASSET_GZ",
-                    sizeBytes = BUNDLED_GZ_BYTES,
+                    absolutePath = "asset://$BUNDLED_ASSET_MODEL",
+                    sizeBytes = BUNDLED_MODEL_BYTES,
                     importedAtMs = 0L,
                     isBundled = true,
                     supportedLangCodes = listOf("en", "ru", "uk"),
@@ -172,17 +176,30 @@ class TinyAsrModelManager(context: Context) {
     }
 
     fun openVadStream(): InputStream {
-        return GZIPInputStream(appContext.assets.open(BUNDLED_ASSET_VAD_GZ), 32 * 1024)
+        return openBundledAssetStream(BUNDLED_ASSET_VAD, BUNDLED_ASSET_VAD_GZ, 32 * 1024)
     }
 
     fun openModelStream(fileName: String): InputStream? {
         if (fileName == BUNDLED_MODEL_NAME) {
             return runCatching {
-                GZIPInputStream(appContext.assets.open(BUNDLED_ASSET_GZ), 64 * 1024)
+                openBundledAssetStream(BUNDLED_ASSET_MODEL, BUNDLED_ASSET_GZ, 64 * 1024)
             }.getOrNull()
         }
         val file = File(modelsDir, fileName)
         return if (file.exists() && file.isFile) file.inputStream().buffered(64 * 1024) else null
+    }
+
+    /**
+     * AAPT2 automatically gunzips `.gz` files in `assets/` and strips the `.gz` suffix
+     * when packaging the APK. Open the uncompressed asset directly, or fall back to `.gz`
+     * with [GZIPInputStream] if the asset was packaged still-compressed.
+     */
+    private fun openBundledAssetStream(plainPath: String, gzPath: String, bufferBytes: Int): InputStream {
+        return runCatching {
+            appContext.assets.open(plainPath).buffered(bufferBytes)
+        }.getOrElse {
+            GZIPInputStream(appContext.assets.open(gzPath), bufferBytes)
+        }
     }
 
     fun resolveLanguageCode(modelFileName: String, bcp47Tag: String): String {
