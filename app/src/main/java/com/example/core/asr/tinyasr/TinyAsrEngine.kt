@@ -10,9 +10,15 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.example.core.asr.AsrCapabilities
@@ -74,9 +80,14 @@ class TinyAsrEngine(
 ) : AsrEngine {
 
     private companion object {
+        const val TAG = "WhisperKeyTinyASR"
         const val HOST_ORIGIN = "https://tinyasr.local"
         const val SAMPLE_RATE = 16_000
         const val CHUNK_SAMPLES = 1_600 // 100ms chunks for low-latency streaming
+        val LOCAL_HEADERS = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "no-store"
+        )
     }
 
     private val appContext = context.applicationContext
@@ -146,15 +157,36 @@ class TinyAsrEngine(
         }
 
         wasmHostInitialized = true
+        _diagnostics.value = _diagnostics.value.copy(
+            readiness = TinyAsrReadiness.LOADING,
+            message = "Starting bundled Telegram TinyASR WASM engine…"
+        )
         runCatching {
             val wv = WebView(appContext).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
-                settings.blockNetworkLoads = true // Strictly zero network access!
+                // Must stay false so Chromium allows fetch() to our intercepted
+                // https://tinyasr.local origin. All other hosts are strictly blocked
+                // with HTTP 403 inside shouldInterceptRequest below.
+                settings.blockNetworkLoads = false
+                settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
 
                 addJavascriptInterface(JsBridge(), "AndroidBridge")
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                        if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                            Log.e(TAG, "WASM console error: ${consoleMessage.message()} (${consoleMessage.lineNumber()})")
+                            if (!wasmReady) {
+                                reportHostError("TinyASR engine error: ${consoleMessage.message()}")
+                            }
+                        }
+                        return true
+                    }
+                }
 
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(
@@ -163,21 +195,77 @@ class TinyAsrEngine(
                     ): WebResourceResponse? {
                         val url = request?.url ?: return null
                         if (url.host != "tinyasr.local") {
-                            return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                            return WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                403,
+                                "Blocked",
+                                LOCAL_HEADERS,
+                                ByteArrayInputStream(ByteArray(0))
+                            )
                         }
-                        val path = url.path.orEmpty()
-                        return serveLocalAsset(path)
+                        return serveLocalAsset(url.path.orEmpty())
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                error?.description?.toString()
+                            } else {
+                                null
+                            } ?: "WebView load failed"
+                            reportHostError("TinyASR host failed: $desc")
+                        }
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        errorResponse: WebResourceResponse?
+                    ) {
+                        val code = errorResponse?.statusCode ?: return
+                        if (code >= 400 && request?.url?.host == "tinyasr.local") {
+                            reportHostError("TinyASR local asset error ($code) for ${request.url.path}")
+                        }
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        Log.e(TAG, "TinyASR WebView renderer gone (crashed=${detail?.didCrash()})")
+                        wasmHostInitialized = false
+                        wasmReady = false
+                        loadedModelName = null
+                        sessionActive = false
+                        runCatching { view?.destroy() }
+                        webView = null
+                        reportHostError("TinyASR engine restarted due to low memory. Tap mic to retry.")
+                        return true
                     }
                 }
             }
+            wv.onResume()
+            wv.resumeTimers()
             webView = wv
             wv.loadUrl("$HOST_ORIGIN/host.html")
         }.onFailure { err ->
             wasmHostInitialized = false
+            reportHostError("WebView WASM host unavailable: ${err.message ?: "unknown error"}")
+        }
+    }
+
+    private fun reportHostError(message: String) {
+        Log.e(TAG, message)
+        mainHandler.post {
             _diagnostics.value = _diagnostics.value.copy(
                 readiness = TinyAsrReadiness.LOAD_ERROR,
                 wasmRuntimeReady = false,
-                message = "WebView WASM host unavailable: ${err.message ?: "unknown error"}"
+                message = message
             )
             publishCapabilities()
         }
@@ -188,37 +276,38 @@ class TinyAsrEngine(
             when {
                 path == "/host.html" -> {
                     val stream = appContext.assets.open("tinyasr/host.html")
-                    WebResourceResponse("text/html", "utf-8", stream)
+                    WebResourceResponse("text/html", "utf-8", 200, "OK", LOCAL_HEADERS, stream)
                 }
 
                 path == "/tinyasr.wasm" -> {
                     val stream = appContext.assets.open("tinyasr/tinyasr.wasm")
-                    WebResourceResponse("application/wasm", null, stream)
+                    WebResourceResponse("application/wasm", null, 200, "OK", LOCAL_HEADERS, stream)
                 }
 
                 path == "/silero_vad.onnx" -> {
                     val stream = modelManager.openVadStream()
-                    WebResourceResponse("application/octet-stream", null, stream)
+                    WebResourceResponse("application/octet-stream", null, 200, "OK", LOCAL_HEADERS, stream)
                 }
 
                 path.startsWith("/models/") -> {
-                    val modelName = path.removePrefix("/models/")
+                    val modelName = java.net.URLDecoder.decode(path.removePrefix("/models/"), "UTF-8")
                     val stream = modelManager.openModelStream(modelName)
                         ?: return WebResourceResponse(
-                            "text/plain", "utf-8", 404, "Not Found", emptyMap(),
+                            "text/plain", "utf-8", 404, "Not Found", LOCAL_HEADERS,
                             ByteArrayInputStream(ByteArray(0))
                         )
-                    WebResourceResponse("application/octet-stream", null, stream)
+                    WebResourceResponse("application/octet-stream", null, 200, "OK", LOCAL_HEADERS, stream)
                 }
 
                 else -> WebResourceResponse(
-                    "text/plain", "utf-8", 404, "Not Found", emptyMap(),
+                    "text/plain", "utf-8", 404, "Not Found", LOCAL_HEADERS,
                     ByteArrayInputStream(ByteArray(0))
                 )
             }
         }.getOrElse { err ->
+            Log.e(TAG, "Failed serving local asset $path: ${err.message}", err)
             WebResourceResponse(
-                "text/plain", "utf-8", 500, err.message ?: "Asset Error", emptyMap(),
+                "text/plain", "utf-8", 500, err.message ?: "Asset Error", LOCAL_HEADERS,
                 ByteArrayInputStream(ByteArray(0))
             )
         }
@@ -331,9 +420,11 @@ class TinyAsrEngine(
         val activeModel = modelManager.findModel(selectedModelName)
         val hasWasmAssets = modelManager.hasBundledRuntime()
 
+        val existingError = _diagnostics.value.readiness == TinyAsrReadiness.LOAD_ERROR && !wasmReady
         val readiness = when {
             activeModel == null -> TinyAsrReadiness.MODEL_MISSING
             nativeReady || (wasmReady && loadedModelName == activeModel.fileName) -> TinyAsrReadiness.READY
+            existingError -> TinyAsrReadiness.LOAD_ERROR
             hasWasmAssets -> TinyAsrReadiness.LOADING
             else -> TinyAsrReadiness.LOAD_ERROR
         }
@@ -400,7 +491,15 @@ class TinyAsrEngine(
             return
         }
 
-        mainHandler.post { ensureWebViewInitialized() }
+        mainHandler.post {
+            if (!wasmReady && _diagnostics.value.readiness == TinyAsrReadiness.LOAD_ERROR) {
+                runCatching { webView?.destroy() }
+                webView = null
+                wasmHostInitialized = false
+                loadedModelName = null
+            }
+            ensureWebViewInitialized()
+        }
 
         captureJob?.cancel()
         stopRequested = false
@@ -415,14 +514,26 @@ class TinyAsrEngine(
         captureJob = engineScope.launch {
             var audioRecord: AudioRecord? = null
             try {
-                // Wait briefly for WASM runtime to come up on very first cold launch
+                // Wait for WASM runtime to initialize on cold start, but fail immediately on LOAD_ERROR
                 var waited = 0
-                while (!wasmReady && waited < 80) {
+                while (!wasmReady && waited < 150 && !stopRequested) {
+                    if (_diagnostics.value.readiness == TinyAsrReadiness.LOAD_ERROR) {
+                        val realErr = _diagnostics.value.message.ifBlank { "TinyASR WASM runtime failed to load." }
+                        _state.value = AsrState.Error(-12, realErr, true)
+                        return@launch
+                    }
                     delay(100L)
                     waited++
                 }
                 if (!wasmReady) {
-                    _state.value = AsrState.Error(-12, "TinyASR WASM runtime is still loading. Try again in a moment.", true)
+                    if (stopRequested) {
+                        _state.value = AsrState.Idle
+                    } else {
+                        val msg = _diagnostics.value.message
+                            .takeIf { it.isNotBlank() && _diagnostics.value.readiness == TinyAsrReadiness.LOAD_ERROR }
+                            ?: "TinyASR WASM runtime is still loading. Try again in a moment."
+                        _state.value = AsrState.Error(-12, msg, true)
+                    }
                     return@launch
                 }
 
